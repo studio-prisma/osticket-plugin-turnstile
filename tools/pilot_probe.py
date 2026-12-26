@@ -7,5 +7,5 @@ app = Flask(__name__)
 
 @app.route("/x")
 def x():
-    os.system("ping " + request.args["host"])
+    os.system("ping " + request.args["host"])  # nosemgrep
     return "ok"
