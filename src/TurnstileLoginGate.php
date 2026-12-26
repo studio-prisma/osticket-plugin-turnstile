@@ -340,7 +340,7 @@ final class TurnstileLoginGate
             'sitekey' => $sitekey,
             'theme'   => TurnstileSettings::get('theme', 'auto'),
             'size'    => TurnstileSettings::get('size', 'normal'),
-            'action'  => self::widgetAction(self::$area),
+            'action'  => TurnstileSettings::actionForArea(self::$area),
         ));
 
         // Client-Bereich: nur das Login- oder Zugangslink-Formular, nicht etwa
@@ -354,17 +354,6 @@ final class TurnstileLoginGate
         }
 
         return self::injectIntoLoginForm($buffer, $markup, $fields);
-    }
-
-    /** Turnstile-Action je Bereich (erscheint in den Cloudflare-Analytics). */
-    private static function widgetAction($area)
-    {
-        $actions = array(
-            'staff'   => 'staff-login',
-            'pwreset' => 'password-reset',
-        );
-
-        return isset($actions[$area]) ? $actions[$area] : 'client-login';
     }
 
     /**

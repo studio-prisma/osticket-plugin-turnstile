@@ -15,7 +15,7 @@ Reihenfolge ist bindend. Jeder Schritt hat einen Abbruchpunkt.
 |---|---|---|
 | cURL-Timeout | fehlt → Login hängt bei Cloudflare-Störung | `CURLOPT_TIMEOUT` + `CONNECTTIMEOUT` |
 | Doppelvalidierung im selben Request | statisches `$was_validated`-Flag, überspringt danach jede weitere Prüfung | Ergebnis-Cache pro Token |
-| Hostname-Prüfung | keine → Token fremder Domains gültig | optional erzwungen |
+| Hostname-Prüfung | keine → Token fremder Domains gültig | erzwungen |
 | Fehlermeldung | Cloudflare-Fehlercodes gehen 1:1 an den Nutzer | generische Meldung, Detail nur ins Log |
 | Login-Seiten | nicht abgedeckt | `TurnstileLoginGate` |
 | CSP | Core-Patch mit `'unsafe-inline'`-Erweiterung nötig | Plugin korrigiert den Header selbst |
@@ -42,7 +42,7 @@ PHP_BIN=/pfad/zu/php8.3 tests/run-all.sh     # Lint, Unit, Fail-Mode, Integratio
 
 Die siteverify-Aufrufe gehen gegen die **echte** Cloudflare-API mit den offiziellen
 Testkeys (`1x…` immer gültig, `2x…` immer ungültig, `3x…` liefert `timeout-or-duplicate`).
-Kein Mock — der Netzwerkpfad wird durchlaufen.
+Der Netzwerkpfad wird durchlaufen. Nur die Prüfung von `action` und Hostname nutzt einen lokalen Ersatz, weil die Testkeys keine Action und immer `example.com` liefern.
 
 ### Was der E2E-Lauf belegt
 
@@ -173,7 +173,7 @@ Dann Instanz anlegen und konfigurieren:
 |---|---|
 | Site Key | aus Schritt 2 |
 | Secret Key | aus Schritt 2 |
-| Erwarteter Hostname | `support.example.com` — **setzen** |
+| Erwarteter Hostname | `support.example.com` — **Pflicht** |
 | Gast-Ticketformular | **an** |
 | Client-Registrierung | aus |
 | Client-Login | aus |
@@ -187,7 +187,11 @@ Instanz auf **Enabled** setzen.
 
 Die drei Login-Bereiche bleiben aus, bis Schritt 6 grün ist. Das ist der Aussperr-Schutz.
 
-**Den erwarteten Hostname nicht leer lassen.** Ohne ihn bestätigt siteverify nur, dass das Token echt ist — nicht, dass es zu dieser Seite gehört. Ein Token, das auf einer beliebigen anderen Domain desselben Widgets erzeugt wurde, wird dann akzeptiert. Leer nur, wenn mehrere Hostnames auf diese Instanz zeigen. Speichern mit aktivem Schutzbereich und ohne Hostname erzeugt eine Warnung; sie blockiert das Speichern nicht.
+**Der erwartete Hostname ist Pflicht**, sobald ein Schutzbereich aktiv ist; Speichern ohne ihn wird abgelehnt. siteverify bestätigt nur, dass ein Token echt ist — erst der Hostname belegt, dass es zu dieser Seite gehört. Zeigen mehrere Hostnames auf diese Instanz, alle durch Komma getrennt eintragen. Ein Tippfehler lässt jedes Token scheitern; das Plugin warnt, wenn die gerade benutzte Adresse in der Liste fehlt.
+
+Installationen, die von 1.2.0 oder älter mit leerem Hostname aktualisiert werden, laufen weiter: Das Token muss dann von der Helpdesk-URL stammen (Admin-Panel → Einstellungen → System) oder von dem Host, den der Besucher aufgerufen hat. Dieser Host kommt aus der Anfrage und ist fälschbar, wenn der Webserver auch auf unbekannte Namen antwortet. Den Hostname also trotzdem eintragen. Ersetzt ein Reverse-Proxy den `Host`-Header durch einen internen Namen, werden fremde Tokens akzeptiert und als `reason=hostname_unverified` protokolliert.
+
+**Cloudflares Testschlüssel** lassen sich ohne Hostname speichern und überspringen die Action-Prüfung, weil siteverify für sie `example.com` und keine Action liefert. Sie schützen nichts; vor dem Livegang ersetzen.
 
 ---
 
@@ -326,7 +330,8 @@ Jeder Punkt einmal real ausgeführt, nicht angenommen. Jeder Fall mit **frischem
 | 9 | `grep -ri "<secret-key>" /var/log/ /tmp/` | 0 Treffer |
 | 10 | `grep -i turnstile` im PHP-Error-Log | nur `area=`, `reason=`, `ip=`, gekürztes `detail=` |
 | 11 | Erwarteten Hostname absichtlich falsch setzen, dann gültiges Token senden | abgelehnt, Log zeigt `reason=hostname_mismatch` |
-| 12 | Grossen Anhang herunterladen, während ein Schutzbereich aktiv ist | streamt wie vorher, kein Speicher-Peak — ausserhalb von `login.php`, `scp/login.php`, `tickets.php`, `profile.php`, `view.php`, `open.php`, `account.php` startet das Plugin keinen Output-Buffer |
+| 12 | Widget im Ticketformular lösen und dieses Token mit einem Login-POST senden | abgelehnt, Log zeigt `reason=action_mismatch` |
+| 13 | Grossen Anhang herunterladen, während ein Schutzbereich aktiv ist | streamt wie vorher, kein Speicher-Peak — ausserhalb von `login.php`, `scp/login.php`, `tickets.php`, `profile.php`, `view.php`, `open.php`, `account.php` startet das Plugin keinen Output-Buffer |
 
 Fall 3 ist der wichtigste — er beweist, dass der Request-Cache den Replay-Schutz nicht aushebelt. Fall 11 beweist, dass die Hostname-Prüfung wirklich scharf ist; ohne ihn gibt es dafür keinen Beleg.
 

@@ -52,16 +52,17 @@ class TurnstileConfig extends PluginConfig
             )),
 
             'cf_hostname' => new TextboxField(array(
-                'label'         => 'Erwarteter Hostname (empfohlen)',
+                'label'         => 'Erwarteter Hostname (Pflicht bei aktivem Schutz)',
                 'required'      => false,
-                'hint'          => 'z. B. support.example.com — wenn gesetzt, wird das '
-                                 . 'Feld "hostname" der siteverify-Antwort dagegen geprüft. '
-                                 . 'LEER = ein Token, das auf einer anderen Domain desselben '
-                                 . 'Widgets erzeugt wurde, wird hier akzeptiert. Nur leer '
-                                 . 'lassen, wenn mehrere Hostnames auf dieselbe Instanz zeigen.',
+                // Not 'required': with all areas off, or with test keys, the
+                // configuration has to stay savable. pre_save() decides.
+                'hint'          => 'z. B. support.example.com — das Feld "hostname" der '
+                                 . 'siteverify-Antwort muss übereinstimmen. Zeigen mehrere '
+                                 . 'Hostnames auf diese Instanz, alle durch Komma getrennt '
+                                 . 'eintragen.',
                 'configuration' => array(
                     'size'         => 60,
-                    'length'       => 120,
+                    'length'       => 255,
                     'autocomplete' => 'off',
                 ),
             )),
@@ -233,20 +234,42 @@ class TurnstileConfig extends PluginConfig
                         . '/blob/main/docs/INSTALL.md).';
         }
 
-        if (!empty($config['cf_hostname'])) {
-            $host = trim((string) $config['cf_hostname']);
-            if (!preg_match('/^[a-z0-9.-]+$/i', $host)) {
+        $testing = TurnstileVerifier::isTestSecret($secret);
+        if ($testing && $anyProtection) {
+            $warnings[] = 'Cloudflare-Testschlüssel eingetragen: Die Prüfung schützt nicht. '
+                        . 'Vor dem Livegang durch echte Schlüssel ersetzen.';
+        }
+
+        $hosts = TurnstileVerifier::parseHostnames($config['cf_hostname'] ?? '');
+        foreach ($hosts as $host) {
+            if (!preg_match('/^[a-z0-9.-]+\z/', $host)) {
                 $errors['err'] = 'Erwarteter Hostname enthält ungültige Zeichen. '
-                               . 'Nur Buchstaben, Ziffern, Punkt und Bindestrich.';
+                               . 'Nur Buchstaben, Ziffern, Punkt und Bindestrich, '
+                               . 'mehrere Hostnames durch Komma getrennt.';
                 return false;
             }
-            $config['cf_hostname'] = strtolower($host);
-        } elseif ($anyProtection) {
+        }
+
+        $current = TurnstileSettings::requestHost();
+
+        if ($hosts) {
+            $config['cf_hostname'] = implode(',', $hosts);
+
+            // A typo here rejects every token, so name the address in use.
+            if ($current !== '' && !in_array($current, $hosts, true)
+                && !TurnstileVerifier::isInternalHost($current)
+            ) {
+                $warnings[] = 'Der erwartete Hostname enthält nicht die Adresse, unter der '
+                            . 'diese Seite gerade geöffnet ist (' . $current . '). '
+                            . 'Formulare auf dieser Adresse werden abgelehnt.';
+            }
+        } elseif ($anyProtection && !$testing) {
             // Ohne Hostname prüft siteverify nur, dass das Token echt ist —
             // nicht, dass es zu dieser Seite gehört.
-            $warnings[] = 'Kein erwarteter Hostname gesetzt: ein Token, das auf einer '
-                        . 'anderen Domain desselben Widgets erzeugt wurde, wird akzeptiert. '
-                        . 'Empfohlen, ausser mehrere Hostnames zeigen auf dieselbe Instanz.';
+            $example = TurnstileSettings::helpdeskHost() ?: ($current ?: 'support.example.com');
+            $errors['err'] = 'Der erwartete Hostname fehlt. Er ist Pflicht, sobald ein '
+                           . 'Schutzbereich aktiv ist, zum Beispiel: ' . $example;
+            return false;
         }
 
         self::warn($warnings);

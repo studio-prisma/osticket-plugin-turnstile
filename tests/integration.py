@@ -1,4 +1,4 @@
-import subprocess,time,urllib.request,urllib.parse,os,sys,signal
+import subprocess,time,urllib.request,urllib.parse,os,sys,signal,shutil,tempfile
 P=int(os.environ.get('PORT','8123')); BASE=f'http://127.0.0.1:{P}'
 DUMMY='XXXX.DUMMY.TOKEN.XXXX'
 PASS_SEC='1x0000000000000000000000000000000AA'
@@ -21,17 +21,18 @@ def chk(c,name,extra=''):
     global ok_n,fail_n
     if c: ok_n+=1; print(f'  PASS  {name}')
     else: fail_n+=1; print(f'  FAIL  {name}'+(f'  -> {extra}' if extra else ''))
-def serve(secret,failmode='closed'):
+def serve(secret,failmode='closed',**extra):
     env=dict(os.environ,CF_SECRET=secret,FAIL_MODE=failmode,STUB_DIR=os.path.abspath('stubs')+'/')
+    env.update(extra)
     p=subprocess.Popen([os.environ.get('PHP_BIN','php'),'-S',f'127.0.0.1:{P}','-t','www'],env=env,
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     for _ in range(60):
         try: urllib.request.urlopen(BASE+'/login.php',timeout=2); return p
         except Exception: time.sleep(0.25)
     p.kill(); raise RuntimeError('server not up')
-def req(path,data=None,timeout=20):
+def req(path,data=None,timeout=20,host=None):
     body=urllib.parse.urlencode(data).encode() if data else None
-    r=urllib.request.Request(BASE+path,data=body)
+    r=urllib.request.Request(BASE+path,data=body,headers={'Host':host} if host else {})
     try:
         resp=urllib.request.urlopen(r,timeout=timeout)
         t=resp.read().decode('utf8','replace')
@@ -125,6 +126,48 @@ try:
     chk('/sessions/' not in b and '.php' not in b.replace('login.php',''),'kein Pfad-Leak in der Fehlerseite')
 finally:
     srv.terminate(); srv.wait()
+
+print('\n== I9 Token of another form or domain (audit T2, local siteverify) ==')
+# Same plugin, only the endpoint constant points at tests/fake/siteverify.php.
+tmp=tempfile.mkdtemp(prefix='turnstile-')
+fake=subprocess.Popen([os.environ.get('PHP_BIN','php'),'-S',f'127.0.0.1:{P+1}','fake/siteverify.php'],
+                      stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+try:
+    root=os.environ.get('PLUGIN_DIR') or os.path.abspath('..')
+    for name in ('class.TurnstilePlugin.php','config.php','plugin.php'): shutil.copy(os.path.join(root,name),tmp)
+    shutil.copytree(os.path.join(root,'src'),os.path.join(tmp,'src'))
+    vf=os.path.join(tmp,'src','TurnstileVerifier.php')
+    with open(vf,encoding='utf8') as fh: code=fh.read()
+    live="'https://challenges.cloudflare.com/turnstile/v0/siteverify'"
+    assert code.count(live)==1
+    with open(vf,'w',encoding='utf8') as fh: fh.write(code.replace(live,f"'http://127.0.0.1:{P+1}/'"))
+    OWN='support.example.com'
+    forms=[('/login.php',{'luser':'a','lpasswd':'b'},'client-login','MARKER-AUTH-REACHED'),
+           ('/scp/login.php',{'username':'a','passwd':'b'},'staff-login','MARKER-AUTH-REACHED'),
+           ('/pwreset.php',{'do':'sendmail','userid':'a'},'password-reset','MARKER-RESET-REACHED'),
+           ('/open.php',{},'ticket','MARKER-TICKET-CREATED')]
+    for configured in ('',OWN):
+        srv=serve('live-like-secret',CF_HOSTNAME=configured,PLUGIN_DIR=tmp)
+        label='hostname set' if configured else 'hostname empty'
+        try:
+            for path,data,action,marker in forms:
+                st,h,b=req(path)
+                chk(f'data-action="{action}"' in b,f'{label}, {path}: renders action {action}')
+                def reached(token,host=OWN):
+                    return marker in req(path,dict(data,**{'cf-turnstile-response':token}),host=host)[2]
+                chk(reached(f'{OWN}|{action}'),f'{label}, {path}: own token accepted')
+                chk(not reached(f'{OWN}|other-form'),f'{label}, {path}: token of another form rejected')
+                chk(not reached(f'{OWN}|'),f'{label}, {path}: token without action rejected')
+                chk(not reached(f'shop.example.net|{action}'),f'{label}, {path}: token of another domain rejected')
+                alias=reached(f'help.example.org|{action}',host='help.example.org')
+                chk(alias==(not configured),f'{label}, {path}: alias domain '+('rejected' if configured else 'accepted'))
+            st,h,b=req('/ajax.php/form/help-topic/1')
+            chk('data-action="ticket"' in b,f'{label}: ticket form loaded through ajax.php renders the ticket action',b[:200])
+        finally:
+            srv.terminate(); srv.wait()
+finally:
+    fake.terminate(); fake.wait()
+    shutil.rmtree(tmp,ignore_errors=True)
 
 print(f'\n{"-"*52}\nIntegration  PASS: {ok_n}  FAIL: {fail_n}')
 sys.exit(1 if fail_n else 0)

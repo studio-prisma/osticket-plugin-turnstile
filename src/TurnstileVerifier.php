@@ -29,7 +29,22 @@ final class TurnstileVerifier
 
     const MAX_TOKEN_LENGTH = 2048;
 
-    /** Ergebnis-Cache pro Request: sha256(token) => Ergebnis-Array. */
+    /**
+     * Cloudflare's official test secrets (pass, fail, already spent).
+     *
+     * siteverify answers them with the hostname "example.com" and without an
+     * action, so neither can match. They accept only the public dummy token
+     * and therefore protect nothing, with or without these checks.
+     *
+     * @see https://developers.cloudflare.com/turnstile/troubleshooting/testing/
+     */
+    const TEST_SECRETS = array(
+        '1x0000000000000000000000000000000AA',
+        '2x0000000000000000000000000000000AA',
+        '3x0000000000000000000000000000000AA',
+    );
+
+    /** Ergebnis-Cache pro Request: sha256(token + erwartete Werte) => Ergebnis-Array. */
     private static $cache = array();
 
     /** Deckel gegen unbegrenztes Wachstum des Caches. */
@@ -39,7 +54,8 @@ final class TurnstileVerifier
      * Prüft ein Token.
      *
      * @param mixed $token   Rohwert aus dem Request (nicht vertrauenswürdig).
-     * @param array $options secret, timeout, hostname, fail_mode, log, area
+     * @param array $options secret, timeout, hostname, helpdesk_host,
+     *                       request_host, action, fail_mode, log, area
      *
      * @return array{ok:bool, reason:string, codes:array, message:string}
      *         reason: ok | missing | too_long | rejected | unreachable | misconfigured
@@ -48,7 +64,6 @@ final class TurnstileVerifier
     {
         $secret   = isset($options['secret']) ? trim((string) $options['secret']) : '';
         $timeout  = isset($options['timeout']) ? (int) $options['timeout'] : 5;
-        $hostname = isset($options['hostname']) ? strtolower(trim((string) $options['hostname'])) : '';
         $failMode = isset($options['fail_mode']) ? (string) $options['fail_mode'] : 'closed';
         $doLog    = !empty($options['log']);
         $area     = isset($options['area']) ? (string) $options['area'] : 'unknown';
@@ -79,7 +94,10 @@ final class TurnstileVerifier
                 'Die Sicherheitsprüfung ist ungültig. Bitte laden Sie die Seite neu.');
         }
 
-        $cacheKey = hash('sha256', $token);
+        // The expected values are part of the key: a token accepted for one
+        // area must not be served from the cache for another one.
+        $cacheKey = hash('sha256', $token . "\0" . ($options['action'] ?? '')
+            . "\0" . ($options['hostname'] ?? ''));
         if (isset(self::$cache[$cacheKey])) {
             return self::$cache[$cacheKey];
         }
@@ -124,21 +142,128 @@ final class TurnstileVerifier
                 self::userMessage($codes), $codes));
         }
 
-        // Erfolg laut Cloudflare — jetzt die Zusatzprüfung.
-        // Ohne Hostname-Prüfung wäre ein Token, das auf einer beliebigen
-        // anderen Domain desselben Widgets erzeugt wurde, hier gültig.
-        if ($hostname !== '') {
-            $got = isset($body['hostname']) ? strtolower((string) $body['hostname']) : '';
-            if ($got !== $hostname) {
-                self::log($doLog, $area, 'hostname_mismatch',
-                    'expected=' . $hostname . ' got=' . $got);
-                return self::cache($cacheKey, self::result(false, 'rejected',
-                    'Die Sicherheitsprüfung gehört nicht zu dieser Seite. '
-                    . 'Bitte laden Sie die Seite neu.'));
-            }
+        // Erfolg laut Cloudflare — jetzt die Zusatzprüfung: Ohne sie wäre ein
+        // Token gültig, das für ein anderes Formular oder auf einer anderen
+        // Domain desselben Widgets erzeugt wurde.
+        $origin = self::checkOrigin($body, $options);
+        if ($origin['reason'] !== '') {
+            self::log($doLog, $area, $origin['reason'], $origin['detail']);
+        }
+        if (!$origin['ok']) {
+            return self::cache($cacheKey, self::result(false, 'rejected',
+                'Die Sicherheitsprüfung gehört nicht zu dieser Seite. '
+                . 'Bitte laden Sie die Seite neu.'));
         }
 
         return self::cache($cacheKey, self::result(true, 'ok', ''));
+    }
+
+    /**
+     * Was the token solved on this site and for this form?
+     *
+     * Pure decision on a successful siteverify response; public so it can be
+     * tested without Cloudflare.
+     *
+     * Without a configured hostname (installations from before it became
+     * mandatory) the token must come from the helpdesk URL or from the host the
+     * visitor addressed. The second one keeps alias domains working. It is
+     * taken from the request, so this fallback is only as strong as the web
+     * server's virtual host setup; the configured hostname is not.
+     *
+     * One case is let through with a log line: the request host is an internal
+     * name, i.e. a reverse proxy replaced the Host header. The public name is
+     * unknown then, and rejecting would lock out real visitors.
+     *
+     * @param array $body    Decoded response with success = true.
+     * @param array $options See verify().
+     *
+     * @return array{ok:bool, reason:string, detail:string}
+     */
+    public static function checkOrigin(array $body, array $options)
+    {
+        $testing = self::isTestSecret($options['secret'] ?? '');
+
+        $action = (string) ($options['action'] ?? '');
+        $got    = isset($body['action']) && is_string($body['action']) ? $body['action'] : '';
+        if ($action !== '' && !$testing && $got !== $action) {
+            return self::origin(false, 'action_mismatch', 'got=' . $got . ' expected=' . $action);
+        }
+
+        $got = isset($body['hostname']) && is_string($body['hostname'])
+            ? self::normalizeHost($body['hostname'])
+            : '';
+
+        $configured = self::parseHostnames($options['hostname'] ?? '');
+        if ($configured) {
+            return in_array($got, $configured, true)
+                ? self::origin(true)
+                : self::origin(false, 'hostname_mismatch',
+                    'got=' . $got . ' expected=' . implode(',', $configured));
+        }
+
+        if ($testing) {
+            return self::origin(true);
+        }
+
+        $request = (string) ($options['request_host'] ?? '');
+        $own     = array_values(array_unique(array_filter(
+            array((string) ($options['helpdesk_host'] ?? ''), $request),
+            'strlen'
+        )));
+
+        if (in_array($got, $own, true)) {
+            return self::origin(true);
+        }
+
+        $detail = 'got=' . $got . ' own=' . implode(',', $own) . ' (no expected hostname configured)';
+
+        if (!$own || ($request !== '' && self::isInternalHost($request))) {
+            return self::origin(true, 'hostname_unverified', $detail);
+        }
+
+        return self::origin(false, 'hostname_mismatch', $detail);
+    }
+
+    private static function origin($ok, $reason = '', $detail = '')
+    {
+        return array('ok' => $ok, 'reason' => $reason, 'detail' => $detail);
+    }
+
+    public static function isTestSecret($secret)
+    {
+        return in_array(trim((string) $secret), self::TEST_SECRETS, true);
+    }
+
+    /**
+     * Expected hostname setting to list: comma or whitespace separated.
+     *
+     * @return string[]
+     */
+    public static function parseHostnames($value)
+    {
+        $parts = preg_split('/[\s,]+/', strtolower((string) $value), -1, PREG_SPLIT_NO_EMPTY);
+
+        return array_values(array_unique($parts ?: array()));
+    }
+
+    /**
+     * Host without port and trailing dot, lowercase; '' if malformed.
+     */
+    public static function normalizeHost($value)
+    {
+        $host = strtolower(trim((string) $value));
+        $host = rtrim((string) preg_replace('/:\d+\z/', '', $host), '.');
+
+        return preg_match('/^(?:[a-z0-9._-]+|\[[0-9a-f:.]+\])\z/', $host) ? $host : '';
+    }
+
+    /** A name that cannot be the public address of a site: IP, single label, private suffix. */
+    public static function isInternalHost($host)
+    {
+        return strpos($host, '.') === false
+            || $host[0] === '['
+            || filter_var($host, FILTER_VALIDATE_IP) !== false
+            || preg_match('/\.(?:local|localhost|localdomain|internal|intranet|lan|home\.arpa)\z/', $host) === 1;
     }
 
     /**

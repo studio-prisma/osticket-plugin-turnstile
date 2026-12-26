@@ -15,6 +15,7 @@ Cloudflare's official test keys, not against a mock.
 | `unit.php` | config, settings, markup, verifier, login gate, form field, bootstrap |
 | `failmode.php` | endpoint redirected to a blackhole: timeout, fail closed/open, cache |
 | `integration.py` | `php -S` with a login rebuild: injection, CSP headers, 403 paths |
+| `fake/siteverify.php` | local siteverify for the action and hostname checks — Cloudflare's test keys return no action and always `example.com` |
 | `stubs/` | `FormField`, `Widget`, `Plugin`, `PluginConfig` — signatures from osTicket 1.18.4 |
 
 `unit.php` and `failmode.php` resolve the plugin directory from `PLUGIN_DIR`,
