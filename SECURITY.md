@@ -6,8 +6,8 @@ Only the latest minor release line is actively maintained. Older minor releases 
 
 | Version | Status |
 |---------|---------------|
-| 1.2.x   | ✅ Supported |
-| < 1.2   | ❌ End of life |
+| 1.3.x   | ✅ Supported |
+| < 1.3   | ❌ End of life |
 
 ## Reporting a Vulnerability
 

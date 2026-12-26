@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-26
+
 ### Security
 
 - The `action` of the siteverify response is now compared with the form being submitted. A
@@ -236,7 +238,8 @@ First public release.
 - Installation guide with abort points, smoke test, and a ten-case security gate
   (English and German).
 
-[Unreleased]: https://github.com/studio-prisma/osticket-plugin-turnstile/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/studio-prisma/osticket-plugin-turnstile/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/studio-prisma/osticket-plugin-turnstile/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/studio-prisma/osticket-plugin-turnstile/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/studio-prisma/osticket-plugin-turnstile/compare/v1.0.3...v1.1.0
 [1.0.3]: https://github.com/studio-prisma/osticket-plugin-turnstile/compare/v1.0.2...v1.0.3
