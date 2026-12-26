@@ -15,7 +15,7 @@ The order is binding. Every step has an abort point.
 |---|---|---|
 | cURL timeout | missing → login hangs during a Cloudflare outage | `CURLOPT_TIMEOUT` + `CONNECTTIMEOUT` |
 | Repeated validation in one request | static `$was_validated` flag skips every later check | result cache keyed per token |
-| Hostname check | none → tokens from foreign domains are valid | optionally enforced |
+| Hostname check | none → tokens from foreign domains are valid | enforced |
 | Error message | Cloudflare error codes go straight to the user | generic message, detail only in the log |
 | Login pages | not covered | `TurnstileLoginGate` |
 | CSP | core patch with an `'unsafe-inline'` extension required | plugin fixes the header itself |
@@ -42,7 +42,7 @@ PHP_BIN=/path/to/php8.3 tests/run-all.sh     # lint, unit, fail-mode, integratio
 
 The siteverify calls hit the **real** Cloudflare API using the official test keys
 (`1x…` always valid, `2x…` always invalid, `3x…` returns `timeout-or-duplicate`).
-No mock — the network path is exercised.
+The network path is exercised. Only the `action` and hostname checks use a local stand-in, because the test keys return no action and always `example.com`.
 
 ### What the end-to-end run proves
 
@@ -173,7 +173,7 @@ Then create an instance and configure it:
 |---|---|
 | Site key | from step 2 |
 | Secret key | from step 2 |
-| Expected hostname | `support.example.com` — **set this** |
+| Expected hostname | `support.example.com` — **mandatory** |
 | Guest ticket form | **on** |
 | Client registration | off |
 | Client login | off |
@@ -187,7 +187,11 @@ Set the instance to **Enabled**.
 
 The three login areas stay off until step 6 is green. That is the lockout protection.
 
-**Do not leave the expected hostname empty.** Without it, siteverify only confirms that the token is genuine — not that it was minted for this site. A token generated on any other domain that uses the same widget is then accepted. Leave it empty only if several hostnames point at this instance. Saving with an active protection area and no hostname raises a warning; the warning does not block the save.
+**The expected hostname is mandatory** as soon as a protection area is active; saving without it is rejected. siteverify only confirms that a token is genuine — the hostname proves that it was minted for this site. If several hostnames point at this instance, enter all of them, separated by commas. A typo here rejects every token; the plugin warns if the address you are currently using is missing from the list.
+
+Installations updated from 1.2.0 or older with an empty hostname keep working: the token must then come from the helpdesk URL (Admin panel → Settings → System) or from the host the visitor addressed. That host is taken from the request and can be forged where the web server answers for unknown names, so enter the hostname anyway. If a reverse proxy replaces the `Host` header with an internal name, foreign tokens are accepted and logged as `reason=hostname_unverified`.
+
+**Cloudflare's test keys** can be saved without a hostname and skip the action check, because siteverify answers them with `example.com` and no action. They protect nothing; replace them before go-live.
 
 ---
 
@@ -326,7 +330,8 @@ Execute every item for real once, do not assume it. Every case with a **fresh pr
 | 9 | `grep -ri "<secret-key>" /var/log/ /tmp/` | 0 hits |
 | 10 | `grep -i turnstile` in the PHP error log | only `area=`, `reason=`, `ip=`, truncated `detail=` |
 | 11 | Set the expected hostname to a value that is deliberately wrong, then submit a valid token | rejected, log shows `reason=hostname_mismatch` |
-| 12 | Download a large attachment while a protection area is active | streams as before, no memory spike — the plugin starts no output buffer outside `login.php`, `scp/login.php`, `tickets.php`, `profile.php`, `view.php`, `open.php`, `account.php` |
+| 12 | Solve the widget on the ticket form and send that token with a login POST | rejected, log shows `reason=action_mismatch` |
+| 13 | Download a large attachment while a protection area is active | streams as before, no memory spike — the plugin starts no output buffer outside `login.php`, `scp/login.php`, `tickets.php`, `profile.php`, `view.php`, `open.php`, `account.php` |
 
 Case 3 is the most important one — it proves that the request cache does not defeat replay protection. Case 11 proves the hostname check is actually armed; skip it and you have no evidence that it is.
 

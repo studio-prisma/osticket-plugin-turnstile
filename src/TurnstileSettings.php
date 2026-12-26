@@ -26,6 +26,19 @@ final class TurnstileSettings
         'account.php' => 'register',
     );
 
+    /**
+     * Widget action per area. Rendered as data-action and compared with the
+     * `action` field of the siteverify response, so a token solved for one
+     * form is not valid on another. Single source for both sides.
+     */
+    const ACTIONS = array(
+        'ticket'   => 'ticket',
+        'register' => 'register',
+        'login'    => 'client-login',
+        'staff'    => 'staff-login',
+        'pwreset'  => 'password-reset',
+    );
+
     /** @var array|null */
     private static $data = null;
 
@@ -97,13 +110,82 @@ final class TurnstileSettings
     /** Options-Array für TurnstileVerifier::verify(). */
     public static function verifierOptions($area)
     {
+        $hostname = (string) self::get('hostname', '');
+
         return array(
             'secret'    => self::get('secret_key', ''),
             'timeout'   => self::get('timeout', 5),
-            'hostname'  => self::get('hostname', ''),
+            'hostname'  => $hostname,
+            // Only needed (and only looked up) while no hostname is configured.
+            'helpdesk_host' => $hostname === '' ? self::helpdeskHost() : '',
+            'request_host'  => $hostname === '' ? self::requestHost() : '',
+            'action'    => self::actionForArea($area),
             'fail_mode' => self::get('fail_mode', 'closed'),
             'log'       => self::get('log', true),
             'area'      => $area,
+        );
+    }
+
+    /** Widget action of an area, '' for an unknown one. */
+    public static function actionForArea($area)
+    {
+        return isset(self::ACTIONS[$area]) ? self::ACTIONS[$area] : '';
+    }
+
+    /**
+     * Action for a form-builder widget rendered by $scriptName.
+     *
+     * Not the same question as areaForScript(): osTicket loads the ticket form
+     * through ajax.php once a help topic is chosen, but the visitor submits it
+     * to open.php. Without an action on that fragment every ticket would be
+     * rejected. So everything except the registration page counts as ticket
+     * form; where nothing is enforced, the value has no effect.
+     */
+    public static function actionForRender($scriptName)
+    {
+        $area = self::areaForScript($scriptName);
+
+        return self::actionForArea($area !== '' ? $area : 'ticket');
+    }
+
+    /**
+     * Host of the helpdesk URL from the osTicket settings, '' if unknown.
+     *
+     * The login gate runs inside osTicket::start(), before main.inc.php sets
+     * $cfg. In that case the core config is read directly.
+     */
+    public static function helpdeskHost()
+    {
+        global $cfg;
+
+        try {
+            $config = $cfg;
+            if (!is_object($config) || !method_exists($config, 'getUrl')) {
+                if (!class_exists('OsticketConfig', false)) {
+                    return '';
+                }
+                $config = new OsticketConfig();
+            }
+            $url = trim((string) $config->getUrl());
+        } catch (Throwable $t) {
+            return '';
+        }
+
+        if ($url === '') {
+            return '';
+        }
+        if (strpos($url, '//') === false) {
+            $url = '//' . $url;
+        }
+
+        return TurnstileVerifier::normalizeHost((string) parse_url($url, PHP_URL_HOST));
+    }
+
+    /** Host the visitor addressed, '' if missing or malformed. */
+    public static function requestHost()
+    {
+        return TurnstileVerifier::normalizeHost(
+            isset($_SERVER['HTTP_HOST']) ? $_SERVER['HTTP_HOST'] : ''
         );
     }
 

@@ -7,8 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The `action` of the siteverify response is now compared with the form being submitted. A
+  token solved on the ticket form, for example, no longer works for a login. The ticket form
+  that osTicket loads through `ajax.php` had no action at all; it now carries `ticket`.
+- With an empty *Expected hostname*, tokens from any domain of the same widget were accepted.
+  Now the token must come from the helpdesk URL in the osTicket settings or from the host the
+  visitor addressed. Existing installations keep working without saving the configuration again.
+
+### Upgrade notes
+
+- **Enter the expected hostname.** The fallback above relies on the `Host` header, which can be
+  forged where the web server answers for unknown hosts. The configured hostname cannot.
+  osTicket asks for the secret key again when saving, so have it at hand.
+- Behind a reverse proxy that replaces the `Host` header, an additional domain that is not the
+  helpdesk URL can be rejected (`reason=hostname_mismatch` in the log). Enter all hostnames,
+  separated by commas. If `Host` is an internal name or an IP address, the token is accepted
+  and logged as `hostname_unverified`.
+- Forms opened before the update may need one page reload.
+
 ### Changed
 
+- *Expected hostname* is mandatory when saving with an active protection area, and accepts
+  several hostnames separated by commas. Exempt are Cloudflare's test keys, which now raise a
+  warning. A hostname that does not match the current address raises a warning too.
 - CI: all GitHub actions pinned to commit SHAs instead of tags; actionlint runs from the shared
   action in `github-config-security-workflow` with checksum check (security workflow v1.2.1).
 

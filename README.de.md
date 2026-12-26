@@ -35,7 +35,7 @@ Verglichen mit [`nhaskaris/turnstile_osticket`](https://github.com/nhaskaris/tur
 |---|---|---|
 | cURL-Timeout | fehlt → Login hängt bei Cloudflare-Störung | `CURLOPT_TIMEOUT` + `CURLOPT_CONNECTTIMEOUT` |
 | Doppelvalidierung im selben Request | statisches `$was_validated`-Flag überspringt danach jede weitere Prüfung | Ergebnis-Cache pro Token |
-| Hostname-Prüfung | keine → Tokens fremder Domains gültig | optional, geprüft gegen das Feld `hostname` der siteverify-Antwort |
+| Hostname-Prüfung | keine → Tokens fremder Domains gültig | Pflicht, geprüft gegen das Feld `hostname` der siteverify-Antwort; das Feld `action` muss zum Formular passen |
 | Fehlermeldung | Cloudflare-Fehlercodes gehen 1:1 an den Nutzer | generische Meldung, Detail nur ins Log |
 | Login-Seiten | nicht abgedeckt | `TurnstileLoginGate` |
 | Content-Security-Policy | Core-Patch nötig, um `challenges.cloudflare.com` zu erlauben | Plugin korrigiert den Header selbst, updatefest |
@@ -96,7 +96,7 @@ Weitere Rollback-Stufen: [INSTALL §8](docs/INSTALL.de.md#8-kill-switch-und-roll
 |---|---|---|
 | Site Key | — | Öffentlicher Schlüssel aus dem Cloudflare-Turnstile-Dashboard |
 | Secret Key | — | Geheim. Wird nie gerendert, nie geloggt, nie in einer Fehlermeldung ausgegeben |
-| Erwarteter Hostname | leer — **setzen** | `hostname` in der siteverify-Antwort muss übereinstimmen. Leer gelassen wird ein Token akzeptiert, das auf einer beliebigen anderen Domain desselben Widgets erzeugt wurde |
+| Erwarteter Hostname | — (Pflicht) | `hostname` in der siteverify-Antwort muss übereinstimmen. Mehrere Hostnames durch Komma trennen. Mit leerem Wert aktualisierte Installationen fallen auf Helpdesk-URL und aufgerufenen Host zurück |
 | Gast-Ticketformular | an | Schützt `open.php` |
 | Client-Registrierung | aus | Schützt `account.php` |
 | Client-Login | aus | Schützt den Client-Login, egal an welches Skript gepostet wird |
@@ -108,7 +108,7 @@ Weitere Rollback-Stufen: [INSTALL §8](docs/INSTALL.de.md#8-kill-switch-und-roll
 | Widget-Größe | normal | `normal`, `compact` |
 | Fehlversuche protokollieren | an | Schreibt Bereich, Grund, IP und gekürztes Detail ins PHP-Error-Log |
 
-Die Konfiguration wird beim Speichern validiert: leerer Site oder Secret Key wird abgelehnt, Hostnames werden auf Kleinschreibung normalisiert und syntaktisch geprüft. Zwei Konstellationen erzeugen eine Warnung, ohne das Speichern zu blockieren — *Staff-Login* zusammen mit `fail_mode = closed`, und ein aktiver Schutzbereich ohne erwarteten Hostname.
+Die Konfiguration wird beim Speichern validiert: leerer Site oder Secret Key wird abgelehnt, ebenso ein aktiver Schutzbereich ohne erwarteten Hostname. Hostnames werden auf Kleinschreibung normalisiert und syntaktisch geprüft. Drei Konstellationen erzeugen eine Warnung, ohne das Speichern zu blockieren — *Staff-Login* zusammen mit `fail_mode = closed`, Cloudflares Testschlüssel, und ein erwarteter Hostname, der die gerade benutzte Adresse nicht enthält.
 
 ---
 
@@ -148,7 +148,7 @@ Verifiziert auf PHP 8.3.33 gegen ein echtes osTicket 1.18.4 mit MariaDB 10.6 —
 | Integration | `php -S`, echte HTTP-Requests gegen einen Login-Nachbau | 25/25 |
 | E2E | echtes osTicket 1.18.4, Plugin über den Plugin-Manager aktiv | 37/37 |
 
-Die siteverify-Aufrufe gehen gegen die **echte** Cloudflare-API mit den offiziellen Testkeys (`1x…` immer gültig, `2x…` immer ungültig, `3x…` liefert `timeout-or-duplicate`). Kein Mock — der Netzwerkpfad wird durchlaufen.
+Die siteverify-Aufrufe gehen gegen die **echte** Cloudflare-API mit den offiziellen Testkeys (`1x…` immer gültig, `2x…` immer ungültig, `3x…` liefert `timeout-or-duplicate`). Der Netzwerkpfad wird durchlaufen. Nur die Prüfung von `action` und Hostname nutzt einen lokalen Ersatz, weil die Testkeys keine Action und immer `example.com` liefern.
 
 Details und E2E-Setup: [tests/README.md](tests/README.md).
 

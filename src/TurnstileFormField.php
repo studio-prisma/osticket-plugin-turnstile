@@ -162,7 +162,9 @@ class TurnstileFieldWidget extends Widget
             'sitekey' => $sitekey,
             'theme'   => $theme,
             'size'    => $size,
-            'action'  => TurnstileSettings::currentArea(),
+            'action'  => TurnstileSettings::actionForRender(
+                isset($_SERVER['SCRIPT_NAME']) ? (string) $_SERVER['SCRIPT_NAME'] : ''
+            ),
             'id'      => $this->id,
         ));
     }

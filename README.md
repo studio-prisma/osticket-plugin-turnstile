@@ -35,7 +35,7 @@ Compared to [`nhaskaris/turnstile_osticket`](https://github.com/nhaskaris/turnst
 |---|---|---|
 | cURL timeout | none — login hangs during a Cloudflare outage | `CURLOPT_TIMEOUT` + `CURLOPT_CONNECTTIMEOUT` |
 | Repeated validation in one request | static `$was_validated` flag skips every later check | result cache keyed per token |
-| Hostname check | none — tokens minted for other domains are accepted | optional, enforced against the `hostname` field of the siteverify response |
+| Hostname check | none — tokens minted for other domains are accepted | mandatory, enforced against the `hostname` field of the siteverify response; the `action` field must match the form |
 | Error messages | Cloudflare error codes are shown to the user verbatim | generic message to the user, detail only in the log |
 | Login pages | not covered | `TurnstileLoginGate` |
 | Content-Security-Policy | needs a core patch to allow `challenges.cloudflare.com` | the plugin rewrites its own header, update-safe |
@@ -98,7 +98,7 @@ Further rollback stages are documented in [INSTALL §8](docs/INSTALL.md#8-kill-s
 |---|---|---|
 | Site key | — | Public key from the Cloudflare Turnstile dashboard |
 | Secret key | — | Private key. Never rendered, never logged, never in an error message |
-| Expected hostname | empty — **set it** | The `hostname` in the siteverify response must match. Left empty, a token minted on any other domain using the same widget is accepted |
+| Expected hostname | — (mandatory) | The `hostname` in the siteverify response must match. Several hostnames separated by commas. Installations updated with an empty value fall back to the helpdesk URL and the requested host |
 | Guest ticket form | on | Protects `open.php` |
 | Client registration | off | Protects `account.php` |
 | Client login | off | Protects the client login wherever it is posted |
@@ -110,7 +110,7 @@ Further rollback stages are documented in [INSTALL §8](docs/INSTALL.md#8-kill-s
 | Widget size | normal | `normal`, `compact` |
 | Log failures | on | Writes area, reason, IP, and a truncated detail to the PHP error log |
 
-Configuration is validated on save: an empty site or secret key is rejected, and hostnames are normalised to lowercase and syntax-checked. Two situations raise a warning without blocking the save — enabling *Staff login* together with `fail_mode = closed`, and running a protection area with no expected hostname.
+Configuration is validated on save: an empty site or secret key is rejected, as is an active protection area without an expected hostname. Hostnames are normalised to lowercase and syntax-checked. Three situations raise a warning without blocking the save — enabling *Staff login* together with `fail_mode = closed`, using Cloudflare's test keys, and an expected hostname that does not contain the address currently in use.
 
 ---
 
@@ -150,7 +150,7 @@ Verified on PHP 8.3.33 against a real osTicket 1.18.4 with MariaDB 10.6 — not 
 | Integration | `php -S`, real HTTP requests against a login rebuild | 25/25 |
 | End-to-end | real osTicket 1.18.4, plugin active via the plugin manager | 37/37 |
 
-The siteverify calls hit the **real** Cloudflare API using the official test keys (`1x…` always valid, `2x…` always invalid, `3x…` returns `timeout-or-duplicate`). No mock — the network path is exercised.
+The siteverify calls hit the **real** Cloudflare API using the official test keys (`1x…` always valid, `2x…` always invalid, `3x…` returns `timeout-or-duplicate`). The network path is exercised. Only the `action` and hostname checks use a local stand-in, because the test keys return no action and always `example.com`.
 
 Details and the end-to-end setup: [tests/README.md](tests/README.md).
 

@@ -42,16 +42,31 @@ $e=[]; $c=['cf_site_key'=>'a','cf_secret_key'=>'b','cf_hostname'=>'evil.com/../x
 eq($cfg->pre_save($c,$e),false,'pre_save lehnt ungültigen Hostname ab');
 $e=[]; $c=['cf_site_key'=>'a','cf_secret_key'=>'b','cf_hostname'=>'Service.EXAMPLE.COM','protect_ticket'=>1];
 ok($cfg->pre_save($c,$e)===true && $c['cf_hostname']==='service.example.com','pre_save normalisiert Hostname auf lowercase');
-$e=[]; $c=['cf_site_key'=>'a','cf_secret_key'=>'b','protect_staff_login'=>1,'fail_mode'=>'closed'];
+$e=[]; $c=['cf_site_key'=>'a','cf_secret_key'=>'b','cf_hostname'=>'support.example.com','protect_staff_login'=>1,'fail_mode'=>'closed'];
 $r=$cfg->pre_save($c,$e);
 // osTicket bricht das Speichern bei count($errors)!==0 ab (class.plugin.php store()).
 // Eine Warnung in $errors würde die Config also unspeicherbar machen.
 ok($r===true && $e===[],'pre_save gibt Warnungen NICHT über $errors aus (Config bleibt speicherbar)',var_export($e,true));
 ok(count(TurnstileConfig::$lastWarnings)>=1,'pre_save warnt bei Staff-Login + fail closed');
 $e=[]; $c=['cf_site_key'=>'a','cf_secret_key'=>'b','protect_ticket'=>1];
-ok($cfg->pre_save($c,$e)===true && $e===[] && count(TurnstileConfig::$lastWarnings)===1
-   && strpos(TurnstileConfig::$lastWarnings[0],'Hostname')!==false,
-   'pre_save warnt bei aktivem Schutz ohne Hostname',var_export(TurnstileConfig::$lastWarnings,true));
+ok($cfg->pre_save($c,$e)===false && strpos($e['err']??'','Hostname')!==false,
+   'T2: pre_save rejects an active area without hostname',var_export($e,true));
+$e=[]; $c=['cf_site_key'=>'a','cf_secret_key'=>'b','cf_hostname'=>''];
+ok($cfg->pre_save($c,$e)===true && $e===[],'no active area: savable without hostname');
+$e=[]; $c=['cf_site_key'=>'a','cf_secret_key'=>'1x0000000000000000000000000000000AA','protect_ticket'=>1];
+ok($cfg->pre_save($c,$e)===true && $e===[] && strpos(implode(TurnstileConfig::$lastWarnings),'Testschlüssel')!==false,
+   'test keys: savable without hostname, but with a warning',var_export($e,true));
+$e=[]; $c=['cf_site_key'=>'a','cf_secret_key'=>'b','cf_hostname'=>' Support.example.com, help.example.org ','protect_ticket'=>1];
+ok($cfg->pre_save($c,$e)===true && $c['cf_hostname']==='support.example.com,help.example.org','several hostnames, normalised',$c['cf_hostname']);
+$e=[]; $c=['cf_site_key'=>'a','cf_secret_key'=>'b','cf_hostname'=>'support.example.com,https://x.example.com','protect_ticket'=>1];
+eq($cfg->pre_save($c,$e),false,'one invalid entry in the list is rejected');
+$_SERVER['HTTP_HOST']='support.example.com:8443';
+$e=[]; $c=['cf_site_key'=>'a','cf_secret_key'=>'b','cf_hostname'=>'suport.example.com','protect_ticket'=>1];
+ok($cfg->pre_save($c,$e)===true && count(TurnstileConfig::$lastWarnings)===1 && strpos(TurnstileConfig::$lastWarnings[0],'support.example.com')!==false,
+   'typo in the hostname: warning names the current address',var_export(TurnstileConfig::$lastWarnings,true));
+$e=[]; $c=['cf_site_key'=>'a','cf_secret_key'=>'b','protect_ticket'=>1]; $cfg->pre_save($c,$e);
+ok(strpos($e['err'],'support.example.com')!==false && strpos($e['err'],'8443')===false,'error suggests the current host without port',$e['err']);
+unset($_SERVER['HTTP_HOST']);
 $e=[]; $c=['cf_site_key'=>'a','cf_secret_key'=>'b','cf_hostname'=>'support.example.com','protect_ticket'=>1];
 ok($cfg->pre_save($c,$e)===true && TurnstileConfig::$lastWarnings===[],'mit Hostname + Schutz: keine Warnung',var_export(TurnstileConfig::$lastWarnings,true));
 
@@ -214,10 +229,9 @@ eq($rm->invoke(null,'/support/scp/pwreset.php'),'pwreset','detectArea scp/pwrese
 eq($rm->invoke(null,'/pwreset.php',['do'=>'sendmail','userid'=>'']),'pwreset','pwreset auch mit leerem userid');
 eq($rm->invoke(null,'/api/pwreset.php'),'','api/ wird nie als Reset gewertet');
 eq($rm->invoke(null,'/scp/staff.php',['userid'=>'x']),'','userid in anderem scp/-Skript zählt nicht');
-$wa=new ReflectionMethod('TurnstileLoginGate','widgetAction'); $wa->setAccessible(true);
-eq($wa->invoke(null,'pwreset'),'password-reset','Widget-Action pwreset');
-eq($wa->invoke(null,'staff'),'staff-login','Widget-Action staff');
-eq($wa->invoke(null,'login'),'client-login','Widget-Action login');
+eq(TurnstileSettings::actionForArea('pwreset'),'password-reset','Widget-Action pwreset');
+eq(TurnstileSettings::actionForArea('staff'),'staff-login','Widget-Action staff');
+eq(TurnstileSettings::actionForArea('login'),'client-login','Widget-Action login');
 
 $sn=new ReflectionMethod('TurnstileLoginGate','scriptName'); $sn->setAccessible(true);
 $_SERVER['SCRIPT_NAME']='\\scp\\login.php';
@@ -426,6 +440,61 @@ $before=ob_get_level();
 ob_start(); (new TurnstilePlugin())->bootstrap();
 while (ob_get_level()>$before) ob_end_clean();
 ok(!TurnstileSettings::isKilled(),'ohne DISABLED-Datei ist der Kill-Switch wieder aus');
+
+// ---------- T14: action and hostname of the siteverify response ----------
+grp('T14 Origin of the token (audit T2)');
+$org=function($hostname,$action,array $o=[]) {
+  $b=['success'=>true,'hostname'=>$hostname]; if ($action!==null) $b['action']=$action;
+  return TurnstileVerifier::checkOrigin($b,$o+['secret'=>'live','action'=>'client-login','hostname'=>'support.example.com']);
+};
+eq($org('support.example.com','client-login')['ok'],true,'right hostname and action');
+eq($org('support.example.com','ticket')['reason'],'action_mismatch','token of the ticket form is not valid for the login');
+eq($org('support.example.com',null)['reason'],'action_mismatch','missing action is rejected');
+eq($org('support.example.com',['client-login'])['reason'],'action_mismatch','non-string action is rejected');
+eq($org('shop.example.net','client-login')['reason'],'hostname_mismatch','foreign hostname');
+eq($org('help.example.org','client-login',['hostname'=>'support.example.com,help.example.org'])['ok'],true,'second configured hostname');
+eq($org('example.com','client-login')['reason'],'hostname_mismatch','parent domain does not match');
+
+// No hostname configured: installations from before the field was mandatory.
+$own=['hostname'=>'','helpdesk_host'=>'support.example.com','request_host'=>'support.example.com'];
+eq($org('support.example.com','client-login',$own)['ok'],true,'empty hostname: own site keeps working');
+eq($org('shop.example.net','client-login',$own)['reason'],'hostname_mismatch','empty hostname: foreign domain is rejected');
+eq($org('help.example.org','client-login',['request_host'=>'help.example.org']+$own)['ok'],true,'empty hostname: alias domain keeps working');
+eq($org('support.example.com','client-login',['request_host'=>'backend.example.net']+$own)['ok'],true,'empty hostname: proxy rewrites Host, helpdesk URL matches');
+foreach (['osticket','127.0.0.1','app.internal','[::1]'] as $h) {
+  $r=$org('help.example.org','client-login',['request_host'=>$h]+$own);
+  ok($r['ok']===true && $r['reason']==='hostname_unverified',"empty hostname: internal Host '$h' lets through, but logs",var_export($r,true));
+}
+eq($org('shop.example.net','client-login',['request_host'=>'']+$own)['ok'],false,'empty hostname: missing Host header does not bypass');
+eq($org('help.example.org','client-login',['hostname'=>'support.example.com','request_host'=>'osticket'])['ok'],false,'configured hostname: internal Host changes nothing');
+eq($org('support.example.com','ticket',$own)['reason'],'action_mismatch','empty hostname: action is still checked');
+
+// Cloudflare test keys return example.com and no action.
+$test=['secret'=>'1x0000000000000000000000000000000AA'];
+eq($org('example.com',null,$test+$own)['ok'],true,'test keys work without configured hostname');
+eq($org('example.com',null,$test)['ok'],false,'test keys: a configured hostname is still enforced');
+
+foreach (['Support.Example.com:8443'=>'support.example.com','support.example.com.'=>'support.example.com',
+          '[::1]:80'=>'[::1]','a b'=>'',"x.example.com\nfoo"=>'','evil.com/x'=>'',''=>''] as $in=>$want)
+  eq(TurnstileVerifier::normalizeHost($in),$want,'normalizeHost '.json_encode($in));
+
+// Every area renders the action that is checked afterwards.
+foreach (['/open.php'=>'ticket','/account.php'=>'register'] as $s=>$area)
+  eq(TurnstileSettings::actionForRender($s),TurnstileSettings::actionForArea($area),"render action on $s");
+foreach (['/ajax.php','/support/ajax.php','/ajax.php/form/help-topic/1',''] as $s)
+  eq(TurnstileSettings::actionForRender($s),TurnstileSettings::actionForArea('ticket'),"ticket form rendered by '$s' carries the ticket action");
+foreach (['ticket','register','login','staff','pwreset'] as $area) {
+  $o=TurnstileSettings::verifierOptions($area);
+  ok($o['action']!=='' && preg_match('/^[a-z0-9_-]{1,32}\z/',$o['action'])===1,"area $area checks an action Cloudflare accepts",$o['action']);
+}
+
+// Helpdesk URL: from $cfg, or from the core config while $cfg does not exist yet.
+eq(TurnstileSettings::helpdeskHost(),'','no osTicket config available');
+require_once __DIR__ . '/stubs/class.osticketconfig.php';
+eq(TurnstileSettings::helpdeskHost(),'support.example.com','helpdesk host during plugin bootstrap');
+$cfg=new class { function getUrl() { return 'help.example.org/x'; } };
+eq(TurnstileSettings::helpdeskHost(),'help.example.org','helpdesk host from $cfg, URL without scheme');
+$cfg=null;
 
 // ---------- Fehlercode -> Nutzermeldung ----------
 grp('Fehlercode -> Nutzermeldung');

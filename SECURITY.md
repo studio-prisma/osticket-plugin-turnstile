@@ -28,6 +28,7 @@ Findings in these areas are the ones that matter most:
 - **Token validation bypass** — any path that lets a request through without a valid, unused Turnstile token, on any protected area including the client and agent password-reset forms
 - **Replay** — reuse of an already redeemed token, or a cache that defeats `timeout-or-duplicate`
 - **Hostname enforcement bypass** — accepting a token minted for a different domain while a hostname is configured
+- **Action enforcement bypass** — accepting a token solved for a different form
 - **Fail-mode bypass** — a request passing under `fail_mode = closed` while Cloudflare is unreachable
 - **Secret key exposure** — the secret key appearing in rendered HTML, an error message, a log line, or a build artefact
 - **Information disclosure** — Cloudflare error codes, filesystem paths, or stack traces reaching the client
@@ -39,6 +40,7 @@ Findings in these areas are the ones that matter most:
 - **Email intake and the JSON API.** Turnstile is a browser mechanism; `api/tickets.json` and the mail pipe are explicitly not covered by this plugin. Spam through those channels is not a vulnerability in this codebase.
 - **Absence of protection without JavaScript.** Documented and intentional. At `fail_mode = closed` this is a hard block by design.
 - **`CF-Connecting-IP` being forgeable.** Documented. The value is passed to siteverify as informational `remoteip` only and no decision is built on it.
+- **The hostname fallback trusting the `Host` header.** Documented. It applies only to updated installations whose expected hostname is still empty.
 - Vulnerabilities in osTicket core — report those to the [osTicket project](https://github.com/osTicket/osTicket/security).
 - Issues that only affect a version outside the supported line.
 - Dependency findings already tracked by Dependabot for the GitHub Actions used in CI.

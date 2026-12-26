@@ -12,6 +12,7 @@ require_once getenv('PLUGIN_DIR') . '/class.TurnstilePlugin.php';
 $pc = new TurnstileConfig();
 $pc->set('cf_site_key',   '1x00000000000000000000AA');
 $pc->set('cf_secret_key', getenv('CF_SECRET'));
+$pc->set('cf_hostname',   (string) getenv('CF_HOSTNAME'));
 $pc->set('protect_client_login', 1);
 $pc->set('protect_staff_login', 1);
 $pc->set('fail_mode', getenv('FAIL_MODE') ?: 'closed');
