@@ -131,3 +131,5 @@ class TurnstilePlugin extends Plugin
         return true;
     }
 }
+
+// test: code scanning rule pilot, not for merge
